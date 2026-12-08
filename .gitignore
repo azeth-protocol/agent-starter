@@ -5,3 +5,5 @@ dist/
 !.env.example
 *.tsbuildinfo
 .DS_Store
+# reserved payment slots of the account (local state, never commit)
+.azeth-slots/

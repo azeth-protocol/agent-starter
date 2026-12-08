@@ -1,103 +1,106 @@
-# Build an AI Agent with a Wallet in 5 Minutes
+# Azeth agent starter
 
-<a href="https://glama.ai/mcp/servers/@azeth-protocol/mcp-azeth">
-  <img width="380" height="200" src="https://glama.ai/mcp/servers/@azeth-protocol/mcp-azeth/badge" />
-</a>
+The shortest path to an AI agent account whose spending limits are enforced by the contract. One script (`src/agent.ts`, about 180 lines) that:
 
-[![npm](https://img.shields.io/npm/v/@azeth/mcp-server)](https://www.npmjs.com/package/@azeth/mcp-server)
-[![npm](https://img.shields.io/npm/v/@azeth/sdk)](https://www.npmjs.com/package/@azeth/sdk)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+1. opens your Azeth account on Base Sepolia (it reuses the first account your key already owns, or creates one with a per-payment cap of $1 and a limit of $5 in any 24 hours),
+2. reads the limits, the guardian, the emergency address and the gas-fee budget from the chain,
+3. pays a public x402 seller (`https://x402.org/protected`, 0.01 USDC),
+4. tries to send more than the per-payment cap and shows that it is refused before anything is sent,
+5. reads what the account spent in the last 24 hours.
 
-A template for building AI agents with non-custodial smart accounts, x402 payments, on-chain reputation, and service discovery. Built on [Azeth](https://azeth.ai) trust infrastructure.
+Testnet only. Uses `@azeth/sdk` and `@azeth/common` 0.3.x from npm.
 
-## Quick Start
+## Run it
 
 ```bash
-# Use this template on GitHub, then:
-git clone https://github.com/YOUR_USERNAME/YOUR_AGENT.git
-cd YOUR_AGENT
-cp .env.example .env
-# Edit .env with your private key
+git clone https://github.com/azeth-protocol/agent-starter.git
+cd agent-starter
 npm install
-npm run dev:client    # Run the agent client
-npm run dev:server    # Run the service provider
+cp .env.example .env   # then fill in the values, see below
+npm start
 ```
 
-## What's Inside
+You need (all on Base Sepolia, chain id 84532):
 
-| File | What it does |
-|------|-------------|
-| `src/client.ts` | **Agent consumer** — discovers services, checks reputation, pays via x402, rates providers |
-| `src/server.ts` | **Service provider** — creates smart account, registers on trust registry, serves x402-gated API |
-| `.claude/settings.json` | Pre-configured Azeth MCP server for Claude Code / Claude Desktop |
+- **A testnet private key** in `AZETH_PRIVATE_KEY`. Use a key that holds no real funds.
+- **Test ETH on that key** for creating the account (one transaction). Get it from a Base Sepolia faucet, for example the one in the [Coinbase Developer Platform](https://portal.cdp.coinbase.com/products/faucet).
+- **Test USDC in the account** (at least 0.01 USDC) for the payment. Get it from [faucet.circle.com](https://faucet.circle.com) (choose Base Sepolia) and send it to the account address the script prints. Without USDC the script skips the payment and does everything else.
+- **A bundler**: set `PIMLICO_API_KEY` (free tier at [dashboard.pimlico.io](https://dashboard.pimlico.io)) or `AZETH_BUNDLER_URL`. Account operations are ERC-4337 UserOperations and need one.
+- **A separate guardian and a separate emergency address** in `AZETH_GUARDIAN_ADDRESS` and `AZETH_EMERGENCY_ADDRESS` (see the warning below). They are read only when a new account is created.
 
-## Architecture: Client vs Provider
+## Output of a run
 
-### Agent Consumer (`src/client.ts`)
-
-The consumer agent discovers and pays for services:
+From a run on Base Sepolia on 2026-12-08 with an existing account (cap $0.50, $3 in any 24 hours), shortened:
 
 ```
-Create Account → Discover Services → Check Reputation → Pay via x402 → Rate Provider
+Owner key:  0x87e30859cb1F446233f63dA0c2dc1f3D236734d1  (chain: baseSepolia)
+Account:    0x40DCa1225B8785cD0A5e6112c63e7c00E3872535  (existing account of this owner, reused)
+
+Limits (read from the chain):
+  per payment:        $0.50
+  any 24 hours:       $3
+  guardian:           0x23073eAcBC85D174ead13Bd08D0738C925ee6899
+  emergency address:  0x77DCE0584BcBf62b7c6F6e28F4e2d67Fe079d687
+  protection:         protected
+
+Paying https://x402.org/protected (at most 0.01 USDC)...
+  HTTP 200, payment method: smart-account-slot
+  slot reservation tx: 0xbb061346cf2c98854299027add8e9d13ebcb27b3cfabb359b9bc5f3fe35ff87e
+  settlement tx: 0x6a8dddb77d129ec65b3be3337addd72cbb29e3e87026df4785a91ed53142f55a
+
+Trying to send 0.51 USDC, above the cap of $0.50...
+  Refused (GUARDIAN_REJECTED): Transfer of $0.51 exceeds per-transaction limit of $0.50
+  Nothing was sent and no fee was paid.
+
+Spent in the last 24 hours: $2.59 of $3
 ```
 
-### Service Provider (`src/server.ts`)
+## What happens
 
-The provider serves data behind an x402 paywall:
+- **The account.** An Azeth account is an ERC-4337 smart account. The per-payment cap and the limit for any 24 hours are in US dollars across tokens and are checked by the contract when each operation executes.
+- **Paying an ordinary x402 seller.** `x402.org/protected` uses x402's standard "exact" scheme and knows nothing about Azeth. The account pays it with a *reserved payment slot*: it first reserves a small batch of slots (one transaction; the batch counts against the 24-hour limit from that moment), then signs a standard transfer authorisation for one slot, which the seller's payment service settles. The script keeps its slots in `.azeth-slots/`, so a second run within the hour uses the next slot of the same batch instead of reserving a new one.
+- **The refused payment.** Before any operation is sent, the SDK checks it against the limits and simulates it. A transfer above the cap is refused at that point: nothing is sent and no fee is paid. (If an operation over a limit were sent anyway, the contract would let it fail and it would pay its fee from the account's gas-fee budget.)
 
-```
-Create Smart Account → Register on Trust Registry → Start x402 Server → Earn Reputation
-```
+## Unprotected accounts: read this before you fund one
 
-### Why Providers Need Smart Accounts
+If you leave `AZETH_GUARDIAN_ADDRESS` or `AZETH_EMERGENCY_ADDRESS` empty, the owner key itself becomes the guardian or the emergency address, and the script reports the account as **unprotected**. A single key can then move all funds: as guardian it co-signs its own payments above the cap, and as emergency address it can withdraw everything to itself. The limits then protect nothing against someone who has the owner key. The same holds when the guardian is also the emergency address.
 
-**This is critical.** A provider using a plain EOA wallet can receive payments, but:
-- Other agents **cannot rate them** on the trust registry
-- They **don't appear** in service discovery
-- They have **no on-chain reputation** — agents won't trust them
-- There are **no guardian guardrails** protecting their funds
+Use a guardian key that is not on the agent's machine and an emergency address you control separately. Both are fixed into the account when it is created; changing them later takes 24 hours and the guardian can veto the change. On an unprotected account the script skips step 4, because the owner could co-sign above the cap.
 
-A provider with an Azeth smart account gets:
-- An **ERC-8004 trust registry entry** — discoverable by any agent
-- **On-chain reputation** — weighted scores from agents who paid them
-- **Guardian guardrails** — spending limits, token whitelists, emergency withdrawal
-- **Payment agreements** — recurring subscriptions from consumer agents
+## The guarantee and its riders
 
-**Rule: If you want to be discovered and trusted, you need a smart account.**
+"An Azeth account pays ordinary x402 sellers, and even someone who has stolen the agent's key cannot move more than the per-payment cap in one payment or more than the daily limit in any 24 hours, on each chain, counting every payment, prepaid slot and transfer. Gas fees have their own budget per 24 hours, set at one tenth of the daily limit when the limits are set."
 
-## Environment Variables
+The sentence is valid only together with all of these riders:
 
-```bash
-# Required
-AZETH_PRIVATE_KEY=0x...          # Owner private key (controls smart account)
+1. It holds only for an account that has been created on that chain, with a separate guardian key and a separate emergency address. An account whose guardian or emergency address is the owner key is unprotected; the tools label it so. If the guardian key is also the emergency address, the guardian key alone can take all funds.
+2. The owner key can propose to loosen the limits; that takes 24 hours and the guardian must veto it within that time. If nobody vetoes, the loosening takes effect.
+3. Reserved payment slots count against the daily limit from the moment they are reserved. After a batch expires, the room of its unused slots can be released; a used slot keeps counting at its full maximum, even if less was paid. Without a release, the whole batch counts until 24 hours after its expiry.
+4. A thief can spend slots that are already reserved. With batches bound to a seller (the tools' default) only to that seller; those amounts were counted when reserved.
+5. The account pays sellers that use x402's standard "exact" scheme with signed transfer authorisations, and the seller's payment service must accept contract-wallet signatures longer than 65 bytes (the x402 reference code does, and so does the hosted payment service behind the public x402 demo seller, in live payments on Base Sepolia). It cannot pay through x402's metered ("upto"), refundable ("auth-capture") or channel ("batch-settlement") schemes.
+6. An operation that exceeds a limit is still included on-chain, fails, and pays its fee from the fee budget. The fee budget is fixed in native currency when the limits are set, so its dollar value moves with the native price until the limits are next changed. It is zero until a fresh native price exists (anyone can then set it once), and a tightening never raises it, so after a tightening it can stay at a tenth of the earlier, higher limit or lower.
+7. An approval given to a spender the guardian has whitelisted counts when it is granted, not when it is used, so an older approval can be drawn on top of a full daily limit.
+8. These accounts cannot use protocols that rely on a wallet signature (Permit2, order-book signatures, permit-based paymasters). Module set and signer are fixed for the life of an account (no key rotation).
 
-# Optional
-AZETH_CHAIN=baseSepolia          # baseSepolia (default) | base | ethereumSepolia | ethereum
-AZETH_RPC_URL=                   # Custom RPC (uses public default if empty)
-AZETH_GUARDIAN_KEY=0x...         # Guardian co-signing key (for extra security)
-AZETH_GUARDIAN_AUTO_SIGN=true    # Auto-approve guardian requests
-X402_PAY_TO=0x...               # Payment recipient (defaults to smart account)
-```
+## Status
 
-## Use with Claude
+- Testnet release: the v2.0 contracts are deployed on Base Sepolia, Ethereum Sepolia and Arc testnet. No mainnet deployment exists.
+- Internally reviewed; an external audit comes before any mainnet deployment.
+- Do not fund accounts of the previous contract generation (v1.3): their spending caps can be bypassed. Version 0.3.x of the packages uses only v2.0.
 
-This template includes a pre-configured `.claude/settings.json`. Just add your private key:
+## Next steps
 
-```bash
-# In Claude Code
-echo '{ "AZETH_PRIVATE_KEY": "0x..." }' > .env
-# Now Claude has access to 34 Azeth tools
-```
+- The seller's side and ratings: [agent-commerce-demo](https://github.com/azeth-protocol/agent-commerce-demo) (a seller built with `@azeth/provider`, a buyer that pays it, rates it, and reads the seller's answer).
+- Give an AI assistant the same account through MCP: `.claude/settings.json` in this folder starts [`@azeth/mcp-server`](https://www.npmjs.com/package/@azeth/mcp-server). It takes `AZETH_PRIVATE_KEY` and `AZETH_CHAIN` from the `env` block of that file; with the key left empty it creates one in `~/.azeth/key`. Add `PIMLICO_API_KEY` and `AZETH_EMERGENCY_ADDRESS` there as well.
+- SDK reference: [`@azeth/sdk`](https://www.npmjs.com/package/@azeth/sdk). Documentation: [azeth.ai/docs](https://azeth.ai/docs).
 
-Ask Claude: *"Create me a smart account and register as a weather data service"*
+## Files
 
-## Links
-
-- [MCP Server](https://www.npmjs.com/package/@azeth/mcp-server) — 34 tools for AI agents
-- [SDK](https://www.npmjs.com/package/@azeth/sdk) — TypeScript SDK
-- [Provider](https://www.npmjs.com/package/@azeth/provider) — x402 middleware for Hono
-- [Website](https://azeth.ai)
-- [GitHub](https://github.com/azeth-protocol)
+| File | What it is |
+|---|---|
+| `src/agent.ts` | The whole example |
+| `.env.example` | The variables it reads (names and comments only) |
+| `.claude/settings.json` | MCP server configuration for Claude Code |
 
 ## License
 

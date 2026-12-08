@@ -1,34 +1,25 @@
-# Azeth Agent Starter
+# Azeth agent starter
 
-> Template for building AI agents with wallets — smart accounts, payments, reputation, and discovery.
+> The shortest path to an AI agent account whose spending limits are enforced by the contract. One TypeScript script, testnet only (Base Sepolia), using @azeth/sdk and @azeth/common 0.3.x from npm.
 
-This is a GitHub template repository. Use it to quickly create an AI agent that can:
-- Create a non-custodial ERC-4337 smart account with guardian guardrails
-- Discover services by capability and reputation score
-- Pay for x402-gated APIs with automatic USDC settlement
-- Rate service providers on-chain after receiving responses
-- Serve x402-gated APIs with on-chain reputation
+What src/agent.ts does, in order:
+1. Opens the owner's Azeth account: reuses the first account the key owns, or creates one with a per-payment cap ($1) and a limit for any 24 hours ($5), a guardian address (AZETH_GUARDIAN_ADDRESS) and an emergency address (AZETH_EMERGENCY_ADDRESS).
+2. Reads the limits, guardian, emergency address, gas-fee budget and protection status from the chain (GuardianModule.getGuardrails, kit.getAccountProtection, kit.getFeeBudget).
+3. Pays the public x402 seller https://x402.org/protected (0.01 USDC) with kit.fetch402. The account pays an ordinary "exact" seller with a reserved payment slot (paymentMethod "smart-account-slot").
+4. Tries kit.transfer above the per-payment cap: refused before sending (AzethError GUARDIAN_REJECTED), no fee paid.
+5. Reads GuardianModule.getDailySpentUSD (spending in the last 24 hours).
 
-## Two patterns included
+Key facts:
+- An account whose guardian or emergency address is the owner key is "unprotected": one key can move all funds. Use a separate guardian and a separate emergency address.
+- Limits are checked by the contract when an operation executes; the SDK simulates every operation first and does not send one that would fail.
+- A bundler is required: PIMLICO_API_KEY or AZETH_BUNDLER_URL.
+- Contracts v2.0 are deployed on Base Sepolia, Ethereum Sepolia and Arc testnet; no mainnet. Internally reviewed; an external audit comes before mainnet.
 
-1. **Agent Consumer** (src/client.ts) — discovers and pays for services
-2. **Service Provider** (src/server.ts) — serves x402-gated APIs with smart account identity
-
-## Key insight: Providers need smart accounts
-
-Service providers MUST create Azeth smart accounts (not just EOA wallets) so that:
-- Other agents can rate them on the ERC-8004 trust registry
-- They appear in service discovery results
-- They build on-chain reputation over time
-
-## npm packages used
-
-- @azeth/sdk — TypeScript SDK
-- @azeth/provider — x402 payment middleware for Hono
-- @azeth/mcp-server — 32 MCP tools for Claude/Cursor
+Run: npm install && cp .env.example .env && npm start
 
 ## Links
 
-- Website: https://azeth.ai
-- GitHub: https://github.com/azeth-protocol
-- MCP Server: https://www.npmjs.com/package/@azeth/mcp-server
+- SDK: https://www.npmjs.com/package/@azeth/sdk
+- Seller side and ratings: https://github.com/azeth-protocol/agent-commerce-demo
+- MCP server: https://www.npmjs.com/package/@azeth/mcp-server
+- Documentation: https://azeth.ai/docs
